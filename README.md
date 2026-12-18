@@ -297,6 +297,11 @@ sequenceDiagram
    ```
    API tersedia di `http://localhost:8000/api/v1`.
 
+   > **Catatan Windows (PHP / Laravel Herd)**: Jika saat menguji upload `attachment` muncul error *"The attachment failed to upload"* karena `upload_tmp_dir` di `php.ini` kosong, jalankan server menggunakan PowerShell berikut:
+   > ```powershell
+   > php -d upload_tmp_dir="$env:TEMP" -S localhost:8000 -t public
+   > ```
+
 ---
 
 ## Akun Demo (Hasil Seeder)
