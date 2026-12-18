@@ -1,0 +1,397 @@
+openapi: 3.1.0
+info:
+  title: SEAL Employee Leave Management API
+  version: 1.0.0
+  description: |
+    RESTful API untuk **Sistem Manajemen Cuti Karyawan** (*Seleksi Magang Batch 1 2027 — Backend Developer SEAL*).
+
+    ### Fitur Utama
+    - **Otentikasi Ganda**: Login Konvensional (Laravel Sanctum Bearer Token) & Google OAuth 2.0 (Laravel Socialite Stateless).
+    - **Role-Based Access Control (RBAC)**: Pemisahan hak akses ketat antara `employee` dan `admin`.
+    - **Aturan Bisnis Kuota**: Batas 12 hari kerja (Senin–Jumat) per tahun, validasi overlap, validasi lintas tahun, private attachment storage, audit trail (`leave_status_logs`), dan pemotongan kuota atomik (`lockForUpdate()`).
+
+    ### Akun Demo (Hasil Seeder)
+    - **Admin**: `admin@seal.local` / `Admin123!`
+    - **Employee**: `budi@seal.local` / `Employee123!`
+    - **Employee**: `siti@seal.local` / `Employee123!`
+servers:
+  - url: http://localhost:8000
+    description: Local Development Server
+tags:
+  - name: Health
+    description: Status layanan API
+  - name: Authentication
+    description: Registrasi, Login konvensional, Profil, dan Logout (Sanctum)
+  - name: Google OAuth
+    description: Otentikasi Google OAuth 2.0 (Stateless)
+  - name: Employee Leave
+    description: Pengajuan cuti, pemantauan status, kuota pribadi, dan unduh bukti pendukung
+  - name: Admin Leave Management
+    description: Pengawasan seluruh pengajuan cuti, Approve/Reject atomik, dan cek kuota karyawan
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum Personal Access Token
+  schemas:
+    User:
+      type: object
+      properties:
+        id: { type: integer, example: 2 }
+        name: { type: string, example: Budi Santoso }
+        email: { type: string, format: email, example: budi@seal.local }
+        role: { type: string, enum: [employee, admin], example: employee }
+        avatar: { type: string, nullable: true, example: null }
+        has_google_oauth: { type: boolean, example: false }
+        created_at: { type: string, format: date-time }
+    LeaveBalance:
+      type: object
+      properties:
+        user_id: { type: integer, example: 2 }
+        year: { type: integer, example: 2026 }
+        annual_quota: { type: integer, example: 12 }
+        used_days: { type: integer, example: 3 }
+        remaining_days: { type: integer, example: 9 }
+    LeaveRequest:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        user_id: { type: integer, example: 2 }
+        start_date: { type: string, format: date, example: "2026-06-05" }
+        end_date: { type: string, format: date, example: "2026-06-09" }
+        total_days: { type: integer, example: 3 }
+        reason: { type: string, example: Pemeriksaan kesehatan dan istirahat. }
+        status: { type: string, enum: [pending, approved, rejected], example: pending }
+        attachment:
+          type: object
+          properties:
+            original_name: { type: string, example: surat-dokter.pdf }
+            mime_type: { type: string, example: application/pdf }
+            download_url: { type: string, example: http://localhost:8000/api/v1/leave-requests/1/attachment }
+        review:
+          type: object
+          properties:
+            reviewed_at: { type: string, format: date-time, nullable: true }
+            review_note: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+    ErrorResponse:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error_code: { type: string, example: INSUFFICIENT_LEAVE_QUOTA }
+        message: { type: string, example: Insufficient leave quota for 2026. }
+        meta: { type: object, additionalProperties: true }
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [Health]
+      summary: API Health Check
+      responses:
+        "200":
+          description: API berjalan normal
+
+  /api/v1/auth/register:
+    post:
+      tags: [Authentication]
+      summary: Registrasi Employee Baru
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password, password_confirmation]
+              properties:
+                name: { type: string, example: Andi Wijaya }
+                email: { type: string, format: email, example: andi@seal.local }
+                password: { type: string, minLength: 8, example: Employee123! }
+                password_confirmation: { type: string, example: Employee123! }
+      responses:
+        "201":
+          description: Registrasi berhasil, token Bearer & kuota 12 hari dibuat
+        "422":
+          description: Validasi gagal
+
+  /api/v1/auth/login:
+    post:
+      tags: [Authentication]
+      summary: Login Konvensional (Email & Password)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, example: budi@seal.local }
+                password: { type: string, example: Employee123! }
+                device_name: { type: string, example: postman }
+      responses:
+        "200":
+          description: Login berhasil, mengembalikan Bearer access_token
+        "401":
+          description: Kredensial salah atau akun khusus Google OAuth
+
+  /api/v1/auth/me:
+    get:
+      tags: [Authentication]
+      summary: Profil User Aktif & Ringkasan Kuota
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Profil user dan kuota tahun berjalan
+        "401":
+          description: Unauthenticated
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Logout (Revoke Token Aktif)
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Token berhasil dicabut
+
+  /api/v1/auth/google/redirect:
+    get:
+      tags: [Google OAuth]
+      summary: Dapatkan URL Otorisasi Google OAuth 2.0
+      parameters:
+        - name: raw_redirect
+          in: query
+          schema: { type: boolean }
+          description: Set `1` untuk langsung redirect HTTP 302 di browser
+      responses:
+        "200":
+          description: URL redirect Google OAuth
+
+  /api/v1/auth/google/callback:
+    get:
+      tags: [Google OAuth]
+      summary: Callback Google OAuth 2.0
+      parameters:
+        - name: code
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: User dibuat/ditautkan dan menerima Sanctum Bearer token
+        "401":
+          description: Gagal autentikasi dengan Google
+
+  /api/v1/auth/google/token:
+    post:
+      tags: [Google OAuth]
+      summary: Login via Google Access Token (Stateless)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [access_token]
+              properties:
+                access_token: { type: string, example: ya29.a0AfH6SMC_GOOGLE_ACCESS_TOKEN }
+      responses:
+        "200":
+          description: Berhasil menukar Google Access Token menjadi Sanctum Bearer token
+        "401":
+          description: Token Google tidak valid / kedaluwarsa
+
+  /api/v1/leave-balances/me:
+    get:
+      tags: [Employee Leave]
+      summary: Cek Sisa Kuota Cuti Pribadi
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: year
+          in: query
+          schema: { type: integer, example: 2026 }
+      responses:
+        "200":
+          description: Detail kuota tahunan (12 hari kerja)
+
+  /api/v1/leave-requests:
+    get:
+      tags: [Employee Leave]
+      summary: Daftar Pengajuan Cuti Milik Sendiri
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, approved, rejected] }
+        - name: year
+          in: query
+          schema: { type: integer, example: 2026 }
+        - name: per_page
+          in: query
+          schema: { type: integer, default: 15 }
+      responses:
+        "200":
+          description: Daftar pengajuan cuti pribadi (paginated)
+    post:
+      tags: [Employee Leave]
+      summary: Ajukan Cuti Baru (multipart/form-data)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [start_date, end_date, reason, attachment]
+              properties:
+                start_date: { type: string, format: date, example: "2026-06-05" }
+                end_date: { type: string, format: date, example: "2026-06-09" }
+                reason: { type: string, example: Keperluan keluarga dan pemeriksaan kesehatan. }
+                attachment: { type: string, format: binary, description: "pdf, jpg, jpeg, png, doc, docx (maks. 5MB)" }
+      responses:
+        "201":
+          description: Pengajuan cuti berhasil dibuat dengan status `pending`
+        "422":
+          description: Validasi gagal / 0 hari kerja / lintas tahun / overlap / kuota tidak mencukupi
+
+  /api/v1/leave-requests/{id}:
+    get:
+      tags: [Employee Leave]
+      summary: Detail Pengajuan Cuti Milik Sendiri
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Detail pengajuan beserta `status_logs`
+        "403":
+          description: Bukan milik user yang login
+        "404":
+          description: Tidak ditemukan
+
+  /api/v1/leave-requests/{id}/attachment:
+    get:
+      tags: [Employee Leave]
+      summary: Unduh Bukti Pendukung Cuti (Terotorisasi)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Stream download file bukti pendukung
+        "403":
+          description: Tidak berwenang mengakses file ini
+
+  /api/v1/admin/leave-requests:
+    get:
+      tags: [Admin Leave Management]
+      summary: Lihat Semua Pengajuan Cuti Karyawan (Admin)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, approved, rejected] }
+        - name: user_id
+          in: query
+          schema: { type: integer }
+        - name: year
+          in: query
+          schema: { type: integer }
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: per_page
+          in: query
+          schema: { type: integer, default: 15 }
+      responses:
+        "200":
+          description: Daftar seluruh pengajuan cuti
+        "403":
+          description: Khusus role `admin`
+
+  /api/v1/admin/leave-requests/{id}:
+    get:
+      tags: [Admin Leave Management]
+      summary: Detail Pengajuan Cuti Karyawan (Admin)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Detail pengajuan lengkap beserta `status_logs`
+
+  /api/v1/admin/leave-requests/{id}/approve:
+    patch:
+      tags: [Admin Leave Management]
+      summary: Setujui Pengajuan Cuti (Atomic Transaction + Potong Kuota)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                review_note: { type: string, example: Disetujui oleh HR. }
+      responses:
+        "200":
+          description: Pengajuan disetujui dan kuota terpotong atomik
+        "409":
+          description: Status sudah bukan `pending`
+        "422":
+          description: Sisa kuota tidak lagi mencukupi
+
+  /api/v1/admin/leave-requests/{id}/reject:
+    patch:
+      tags: [Admin Leave Management]
+      summary: Tolak Pengajuan Cuti (Kuota Tetap Utuh)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                review_note: { type: string, example: Ditolak karena jadwal rilis proyek. }
+      responses:
+        "200":
+          description: Pengajuan ditolak tanpa memotong kuota
+        "409":
+          description: Status sudah bukan `pending`
+
+  /api/v1/admin/employees/{employeeId}/leave-balance:
+    get:
+      tags: [Admin Leave Management]
+      summary: Cek Kuota Cuti Karyawan Tertentu (Admin)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: employeeId
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: year
+          in: query
+          schema: { type: integer, example: 2026 }
+      responses:
+        "200":
+          description: Detail kuota cuti karyawan

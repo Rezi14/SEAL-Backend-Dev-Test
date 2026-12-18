@@ -1,0 +1,389 @@
+{
+  "info": {
+    "_postman_id": "7a8f2e5e-3d91-4f42-b432-8a6b5f8e1c90",
+    "name": "SEAL Leave Management API (v1)",
+    "description": "RESTful API untuk Sistem Manajemen Cuti Karyawan (Seleksi Magang Batch 1 2027 - Backend Developer SEAL).\n\n### Cara Menggunakan Collection:\n1. Set variable `base_url` (default: `http://localhost:8000`).\n2. Jalankan **Login (Employee)** atau **Login (Admin)** — test script akan otomatis menyimpan token ke `employee_token` / `admin_token`.\n3. Jalankan endpoint **Submit Leave Request** (attach file PDF/PNG/JPG) — `leave_request_id` akan tersimpan otomatis.\n4. Jalankan endpoint **Admin Approve / Reject** untuk menguji alur persetujuan dan pemotongan kuota.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8000" },
+    { "key": "employee_token", "value": "" },
+    { "key": "admin_token", "value": "" },
+    { "key": "leave_request_id", "value": "1" },
+    { "key": "employee_id", "value": "2" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "API Health Check",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/api/v1/health",
+            "description": "Memastikan layanan API aktif dan merespons."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Authentication (Conventional)",
+      "item": [
+        {
+          "name": "Register Employee",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const json = pm.response.json();",
+                  "  pm.collectionVariables.set('employee_token', json.data.access_token);",
+                  "  pm.collectionVariables.set('employee_id', json.data.user.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Andi Wijaya\",\n  \"email\": \"andi@seal.local\",\n  \"password\": \"Employee123!\",\n  \"password_confirmation\": \"Employee123!\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/auth/register",
+            "description": "Mendaftarkan karyawan baru dengan role default `employee` dan kuota cuti tahunan 12 hari."
+          }
+        },
+        {
+          "name": "Login (Employee)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  pm.collectionVariables.set('employee_token', json.data.access_token);",
+                  "  pm.collectionVariables.set('employee_id', json.data.user.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"budi@seal.local\",\n  \"password\": \"Employee123!\",\n  \"device_name\": \"postman-employee\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/auth/login",
+            "description": "Login konvensional menggunakan akun Employee seeded (`budi@seal.local`)."
+          }
+        },
+        {
+          "name": "Login (Admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const json = pm.response.json();",
+                  "  pm.collectionVariables.set('admin_token', json.data.access_token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@seal.local\",\n  \"password\": \"Admin123!\",\n  \"device_name\": \"postman-admin\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/auth/login",
+            "description": "Login konvensional menggunakan akun Admin seeded (`admin@seal.local`)."
+          }
+        },
+        {
+          "name": "Get Current User Profile & Quota",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{employee_token}}" }
+            ],
+            "url": "{{base_url}}/api/v1/auth/me",
+            "description": "Mengambil profil user aktif beserta ringkasan kuota cuti tahun berjalan."
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{employee_token}}" }
+            ],
+            "url": "{{base_url}}/api/v1/auth/logout",
+            "description": "Mencabut (revoke) Bearer token yang sedang aktif."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Authentication (Google OAuth 2.0)",
+      "item": [
+        {
+          "name": "Get Google OAuth Redirect URL",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{base_url}}/api/v1/auth/google/redirect",
+            "description": "Mengembalikan URL otorisasi Google OAuth 2.0. Tambahkan `?raw_redirect=1` untuk redirect langsung di browser."
+          }
+        },
+        {
+          "name": "Google OAuth Callback",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/google/callback?code=GOOGLE_AUTH_CODE",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "google", "callback"],
+              "query": [{ "key": "code", "value": "GOOGLE_AUTH_CODE" }]
+            },
+            "description": "Endpoint callback yang dipanggil Google setelah user menyetujui login. Otomatis membuat/menautkan akun dan menerbitkan Sanctum Bearer token."
+          }
+        },
+        {
+          "name": "Google OAuth Token Exchange",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"access_token\": \"ya29.a0AfH6SMC_GOOGLE_ACCESS_TOKEN\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/auth/google/token",
+            "description": "Alternatif stateless untuk SPA/Mobile/Postman: menukar Google Access Token langsung menjadi Sanctum Bearer token."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Employee — Leave Management",
+      "item": [
+        {
+          "name": "Get My Leave Balance",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{employee_token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/leave-balances/me?year=2026",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "leave-balances", "me"],
+              "query": [{ "key": "year", "value": "2026" }]
+            },
+            "description": "Melihat kuota tahunan (12 hari), hari terpakai, dan sisa kuota cuti."
+          }
+        },
+        {
+          "name": "Submit Leave Request",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const json = pm.response.json();",
+                  "  pm.collectionVariables.set('leave_request_id', json.data.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{employee_token}}" }
+            ],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "start_date", "value": "2026-06-05", "type": "text", "description": "Format YYYY-MM-DD" },
+                { "key": "end_date", "value": "2026-06-09", "type": "text", "description": "Format YYYY-MM-DD (>= start_date)" },
+                { "key": "reason", "value": "Keperluan keluarga dan pemeriksaan kesehatan.", "type": "text" },
+                { "key": "attachment", "type": "file", "src": "", "description": "File bukti pendukung (pdf, jpg, jpeg, png, doc, docx; maks. 5MB)" }
+              ]
+            },
+            "url": "{{base_url}}/api/v1/leave-requests",
+            "description": "Mengajukan cuti baru dengan status awal `pending`. Sistem otomatis menghitung hari kerja (Senin–Jumat), memeriksa overlap, dan memvalidasi sisa kuota."
+          }
+        },
+        {
+          "name": "List My Leave Requests",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{employee_token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/leave-requests?status=pending&year=2026&per_page=15",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "leave-requests"],
+              "query": [
+                { "key": "status", "value": "pending", "disabled": true },
+                { "key": "year", "value": "2026", "disabled": true },
+                { "key": "per_page", "value": "15" }
+              ]
+            },
+            "description": "Menampilkan daftar pengajuan cuti milik karyawan yang sedang login."
+          }
+        },
+        {
+          "name": "Get My Leave Request Detail",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{employee_token}}" }
+            ],
+            "url": "{{base_url}}/api/v1/leave-requests/{{leave_request_id}}",
+            "description": "Melihat detail pengajuan cuti beserta riwayat perubahan status (`status_logs`)."
+          }
+        },
+        {
+          "name": "Download Leave Attachment",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{employee_token}}" }
+            ],
+            "url": "{{base_url}}/api/v1/leave-requests/{{leave_request_id}}/attachment",
+            "description": "Mengunduh dokumen bukti pendukung secara aman (hanya dapat diakses oleh pemilik pengajuan atau Admin)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin — Leave Review & Oversight",
+      "item": [
+        {
+          "name": "List All Leave Requests",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/leave-requests?status=pending&per_page=15",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "admin", "leave-requests"],
+              "query": [
+                { "key": "status", "value": "pending", "disabled": true },
+                { "key": "user_id", "value": "{{employee_id}}", "disabled": true },
+                { "key": "year", "value": "2026", "disabled": true },
+                { "key": "search", "value": "Budi", "disabled": true },
+                { "key": "per_page", "value": "15" }
+              ]
+            },
+            "description": "Menampilkan seluruh pengajuan cuti karyawan dengan dukungan filter `status`, `user_id`, `year`, dan `search`."
+          }
+        },
+        {
+          "name": "Get Leave Request Detail (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{base_url}}/api/v1/admin/leave-requests/{{leave_request_id}}",
+            "description": "Melihat detail lengkap pengajuan cuti milik karyawan mana pun beserta audit log."
+          }
+        },
+        {
+          "name": "Approve Leave Request",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"review_note\": \"Disetujui oleh HR. Selamat beristirahat.\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/admin/leave-requests/{{leave_request_id}}/approve",
+            "description": "Menyetujui pengajuan cuti (`pending` -> `approved`) dan memotong kuota cuti karyawan secara atomik dalam DB transaction dengan `lockForUpdate()`."
+          }
+        },
+        {
+          "name": "Reject Leave Request",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"review_note\": \"Ditolak sementara karena bertepatan dengan jadwal rilis proyek.\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/admin/leave-requests/{{leave_request_id}}/reject",
+            "description": "Menolak pengajuan cuti (`pending` -> `rejected`) tanpa memotong kuota cuti karyawan."
+          }
+        },
+        {
+          "name": "Get Employee Leave Balance (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Accept", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/employees/{{employee_id}}/leave-balance?year=2026",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "admin", "employees", "{{employee_id}}", "leave-balance"],
+              "query": [{ "key": "year", "value": "2026" }]
+            },
+            "description": "Melihat sisa kuota cuti karyawan tertentu berdasarkan `employeeId` dan `year`."
+          }
+        }
+      ]
+    }
+  ]
+}
